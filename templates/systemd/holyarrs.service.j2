@@ -1,0 +1,68 @@
+{#
+SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+SPDX-FileCopyrightText: 2024 Nikita Chernyi
+SPDX-FileCopyrightText: 2025, 2026 spatterlight
+SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+
+[Unit]
+Description=HolyArrs ({{ holyarrs_identifier }})
+{% for service in holyarrs_systemd_required_services_list %}
+Requires={{ service }}
+After={{ service }}
+{% endfor %}
+{% for service in holyarrs_systemd_wanted_services_list %}
+Wants={{ service }}
+{% endfor %}
+DefaultDependencies=no
+
+[Service]
+Type=simple
+Environment="HOME={{ devture_systemd_docker_base_systemd_unit_home_path }}"
+ExecStartPre={{ devture_systemd_docker_base_host_command_sh }} -c '{{ holyarrs_container_cleanup_command | trim | replace("\n", " ") }}'
+
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} create \
+      --rm \
+      --name={{ holyarrs_identifier }} \
+      --log-driver=none \
+      --user={{ holyarrs_uid }}:{{ holyarrs_gid }} \
+      --cap-drop=ALL \
+      --read-only \
+      --network={{ holyarrs_container_network }} \
+      {% if holyarrs_container_http_host_bind_port %}
+      -p {{ holyarrs_container_http_host_bind_port }}:{{ holyarrs_container_http_port }} \
+      {% endif %}
+      --env-file={{ holyarrs_base_path }}/env \
+      --label-file={{ holyarrs_base_path }}/labels \
+      --mount type=bind,src={{ holyarrs_data_path }},dst=/config \
+      {% for volume in holyarrs_container_additional_volumes %}
+      --mount type={{ volume.type | default('bind' if '/' in volume.src else 'volume') }},src={{ volume.src }},dst={{ volume.dst }}{{ (',' + volume.options) if volume.options | default('') else '' }} \
+      {% endfor %}
+      --tmpfs=/tmp:rw,noexec,nosuid,size={{ holyarrs_container_tmpfs_tmp_size }} \
+      {% for arg in holyarrs_container_extra_arguments %}
+      {{ arg }} \
+      {% endfor %}
+      {{ holyarrs_container_image }} \
+      {% for arg in holyarrs_process_extra_arguments %}
+      {{ arg }} \
+      {% endfor %}
+
+{% if holyarrs_container_network != 'host' %}
+{% for network in holyarrs_container_additional_networks %}
+ExecStartPre={{ devture_systemd_docker_base_host_command_docker }} network connect {{ network }} {{ holyarrs_identifier }}
+{% endfor %}
+{% endif %}
+
+ExecStart={{ devture_systemd_docker_base_host_command_docker }} start --attach {{ holyarrs_identifier }}
+
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} stop -t {{ holyarrs_container_stop_grace_time_seconds }} {{ holyarrs_identifier }} 2>/dev/null || true'
+ExecStop=-{{ devture_systemd_docker_base_host_command_sh }} -c '{{ devture_systemd_docker_base_host_command_docker }} rm {{ holyarrs_identifier }} 2>/dev/null || true'
+
+Restart=always
+RestartSec=30
+SyslogIdentifier={{ holyarrs_identifier }}
+
+[Install]
+WantedBy=multi-user.target
