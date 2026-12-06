@@ -1,0 +1,452 @@
+# SPDX-FileCopyrightText: 2026 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2026 spatterlight
+# SPDX-FileCopyrightText: 2026 Suguru Hirahara
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Verify HolyArrs
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars:
+    # This is a role default, but a Jinja-derived one, and a verify play cannot
+    # resolve it out of defaults/main.yml - so it is spelled out here.
+    holyarrs_verify_data_path: /holyarrs/data
+
+    holyarrs_verify_origin: "http://127.0.0.1:16262"
+    holyarrs_verify_url: "{{ holyarrs_verify_origin }}{{ holyarrs_verify_path_prefix }}"
+
+    # HolyArrs serves itself under the path prefix (see templates/env.j2).
+    # `readyz` answers 200 once it has started and migrated its database.
+    holyarrs_verify_health_url: "{{ holyarrs_verify_url }}/readyz"
+    holyarrs_verify_api_url: "{{ holyarrs_verify_url }}/api/v1"
+    holyarrs_verify_api_headers:
+      X-Api-Key: "{{ holyarrs_molecule_api_key }}"
+
+    # A host name the role never gives HolyArrs.
+    holyarrs_verify_unknown_hostname: other.molecule.local
+
+    # A client address from the documentation range, which HolyArrs only
+    # believes when a trusted proxy forwards it.
+    holyarrs_verify_forwarded_for: 203.0.113.7
+
+    # The proxies the role trusts by default with Traefik enabled, as it is in
+    # this scenario. This is a role default, but a Jinja-derived one, and a
+    # verify play cannot resolve it out of defaults/main.yml - so it is spelled out here.
+    holyarrs_verify_trusted_proxies:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+
+    # The unusual values the scenario configures the role with. Written down
+    # here rather than read back out of the inventory, so that a verify run
+    # compares the running container against something stated, not against
+    # whatever the scenario happens to say at the time.
+    holyarrs_verify_uid: 1873
+    holyarrs_verify_gid: 1873
+    holyarrs_verify_hostname: holyarrs.molecule.local
+    holyarrs_verify_path_prefix: /holyarrs-ui
+    holyarrs_verify_basic_auth_users: "molecule:$apr1$molecule$71DtE3xj/6PCMkh0SmxZ61"
+    holyarrs_verify_timezone: Asia/Tokyo
+    holyarrs_verify_timezone_offset_seconds: 32400
+    holyarrs_verify_http_port: 16262
+
+    holyarrs_verify_units:
+      - holyarrs.service
+
+  tasks:
+    - name: Verify that HolyArrs works
+      block:
+        # The role is not included in this playbook, so its defaults are not in
+        # scope. Reading defaults/main.yml directly ties the version assertions
+        # below to the version the role really pins.
+        - name: Load the role defaults
+          ansible.builtin.include_vars:
+            file: "{{ lookup('env', 'MOLECULE_PROJECT_DIRECTORY') }}/defaults/main.yml"
+            name: holyarrs_defaults
+
+        # ------------------------------------------------------------------
+        # The systemd unit
+        # ------------------------------------------------------------------
+
+        - name: Wait for the HolyArrs systemd services to become active (up to 180s each)
+          ansible.builtin.systemd_service:
+            name: "{{ item }}"
+          register: holyarrs_services
+          until: holyarrs_services.status.ActiveState == 'active'
+          retries: 36
+          delay: 5
+          loop: "{{ holyarrs_verify_units }}"
+          # So that giving up is reported by the assertion below rather than as a
+          # wall of systemd unit properties.
+          failed_when: false
+
+        # `Restart=always` in the systemd unit means that even a container which crashes
+        # and gets restarted reads as active here, so this is a precondition rather than
+        # a result.
+        - name: Assert the HolyArrs systemd services are active
+          ansible.builtin.assert:
+            that: holyarrs_services.results | map(attribute='status.ActiveState') | unique | list == ['active']
+            fail_msg: >-
+              Not every service is active:
+              {{ dict(holyarrs_verify_units | zip(holyarrs_services.results | map(attribute='status.ActiveState'))) }}
+            success_msg: "Every systemd service is active"
+
+        - name: Retrieve the HolyArrs systemd services log for debugging
+          when: holyarrs_debug_service_enabled | bool
+          ansible.builtin.command:
+            cmd: "journalctl --no-pager --output=cat --unit={{ item }}"
+          changed_when: false
+          loop: "{{ holyarrs_verify_units }}"
+
+        # A published Docker port with nothing listening behind it resets the
+        # connection rather than refusing it, which `uri` reports as status -1.
+        # The loop has to survive that, so failures are tolerated here and judged
+        # after.
+        - name: Wait for HolyArrs to report itself healthy (up to 180s)
+          ansible.builtin.uri:
+            url: "{{ holyarrs_verify_health_url }}"
+            method: GET
+            follow_redirects: none
+          register: holyarrs_health
+          until: holyarrs_health.status == 200
+          retries: 36
+          delay: 5
+          # So that giving up is reported by the assertion below rather than as a
+          # raw HTTP error.
+          failed_when: false
+
+        - name: Assert HolyArrs reports itself healthy
+          ansible.builtin.assert:
+            that: holyarrs_health.status == 200
+            fail_msg: "HolyArrs did not report itself healthy: {{ holyarrs_health.status | default('no response') }}"
+            success_msg: "HolyArrs reports itself healthy at {{ holyarrs_verify_health_url }}"
+
+        # ------------------------------------------------------------------
+        # What `docker create` was actually told
+        # ------------------------------------------------------------------
+
+        - name: Inspect HolyArrs container
+          ansible.builtin.command:
+            cmd: docker container inspect holyarrs
+          register: holyarrs_container_raw
+          changed_when: false
+
+        - name: Parse the HolyArrs container definition
+          ansible.builtin.set_fact:
+            holyarrs_container: "{{ (holyarrs_container_raw.stdout | from_json)[0] }}"
+            holyarrs_extra_mount: >-
+              {{ (holyarrs_container_raw.stdout | from_json)[0].Mounts
+                 | selectattr('Destination', 'equalto', holyarrs_molecule_extra_volume_dst) | list }}
+
+        - name: Assert that holyarrs_container_additional_volumes_custom reached the container
+          ansible.builtin.assert:
+            that:
+              - holyarrs_extra_mount | length == 1
+              - holyarrs_extra_mount[0].Type == 'bind'
+              - holyarrs_extra_mount[0].Source == holyarrs_molecule_extra_volume_src
+              - not holyarrs_extra_mount[0].RW
+            fail_msg: "The additional volume did not reach the container: {{ holyarrs_container.Mounts }}"
+            success_msg: "The additional volume is mounted read-only at {{ holyarrs_molecule_extra_volume_dst }}"
+
+        # The image has no shell and no `cat`, so the marker is read through the
+        # HolyArrs process's own view of its filesystem.
+        - name: Read the marker through the additional volume
+          ansible.builtin.command:
+            cmd: >-
+              cat /proc/{{ holyarrs_container.State.Pid }}/root{{ holyarrs_molecule_extra_volume_dst }}/{{ holyarrs_molecule_marker_filename }}
+          register: holyarrs_extra_volume
+          changed_when: false
+
+        - name: Assert the additional volume is mounted into the HolyArrs container
+          ansible.builtin.assert:
+            that: holyarrs_extra_volume.stdout | trim == holyarrs_molecule_extra_volume_marker
+            fail_msg: "The additional volume did not carry the marker into the container"
+            success_msg: "The additional volume carries the marker into the container"
+
+        - name: Assert that the read-only container still gets its writable /tmp
+          ansible.builtin.assert:
+            that:
+              - holyarrs_container.HostConfig.ReadonlyRootfs
+              - "'/tmp' in (holyarrs_container.HostConfig.Tmpfs | default({}))"
+            fail_msg: >-
+              The container's root filesystem is
+              {{ 'read-only' if holyarrs_container.HostConfig.ReadonlyRootfs else 'writable' }}
+              and its tmpfs mounts are {{ holyarrs_container.HostConfig.Tmpfs | default({}) }}
+            success_msg: "The container is read-only with a tmpfs mount at /tmp"
+
+        - name: Assert that the role's uid, gid and timezone reached the container
+          ansible.builtin.assert:
+            that:
+              - holyarrs_container.Config.User == (holyarrs_verify_uid | string) ~ ':' ~ (holyarrs_verify_gid | string)
+              - ('TZ=' ~ holyarrs_verify_timezone) in holyarrs_container.Config.Env
+            fail_msg: >-
+              The container runs as {{ holyarrs_container.Config.User }}
+              with {{ holyarrs_container.Config.Env | select('match', 'TZ=') | list }}
+            success_msg: "The container runs as {{ holyarrs_container.Config.User }} with the matching TZ"
+
+        - name: Assert that holyarrs_environment_variables_additional_variables reached the container
+          ansible.builtin.assert:
+            that: holyarrs_molecule_additional_variable in holyarrs_container.Config.Env
+            fail_msg: "templates/env.j2 did not put {{ holyarrs_molecule_additional_variable }} on the container: {{ holyarrs_container.Config.Env }}"
+            success_msg: "The container environment carries {{ holyarrs_molecule_additional_variable }}"
+
+        - name: Assert that the role's data path is mounted at /config
+          ansible.builtin.assert:
+            that:
+              - holyarrs_container.Mounts | selectattr('Destination', 'equalto', '/config') | map(attribute='Source') | list == [holyarrs_verify_data_path]
+              - holyarrs_container.Mounts | selectattr('Destination', 'equalto', '/config') | map(attribute='RW') | list == [true]
+            fail_msg: "The data path is not mounted read-write at /config: {{ holyarrs_container.Mounts }}"
+            success_msg: "{{ holyarrs_verify_data_path }} is mounted read-write at /config"
+
+        - name: Assert that the container image is the pinned version
+          ansible.builtin.assert:
+            that:
+              - holyarrs_container.Config.Image == 'docker.io/holyarrs/holyarrs:' ~ holyarrs_defaults.holyarrs_version
+            fail_msg: >-
+              The container runs {{ holyarrs_container.Config.Image }}, not the
+              {{ holyarrs_defaults.holyarrs_version }} pinned in defaults/main.yml
+            success_msg: "The container runs {{ holyarrs_container.Config.Image }}"
+
+        - name: Read what the running HolyArrs reports about itself
+          ansible.builtin.uri:
+            url: "{{ holyarrs_verify_api_url }}/app/about"
+            method: GET
+            headers: "{{ holyarrs_verify_api_headers }}"
+            follow_redirects: none
+          register: holyarrs_about
+
+        - name: Assert the running HolyArrs is the version this role installs
+          ansible.builtin.assert:
+            that: holyarrs_about.json.version == holyarrs_defaults.holyarrs_version
+            fail_msg: "HolyArrs reports version {{ holyarrs_about.json.version | default('none') }}, expected {{ holyarrs_defaults.holyarrs_version }}"
+            success_msg: "HolyArrs reports version {{ holyarrs_about.json.version }}"
+
+        # The image's own health check takes the port from HOLYARRS_PORT
+        # (templates/env.j2), so it follows the port the role moves HolyArrs to.
+        - name: Wait for the HolyArrs container to turn healthy (up to 180s)
+          ansible.builtin.command:
+            cmd: docker container inspect holyarrs
+          register: holyarrs_container_health_raw
+          until: ((holyarrs_container_health_raw.stdout | from_json)[0].State.Health.Status | default('')) == 'healthy'
+          retries: 36
+          delay: 5
+          changed_when: false
+          failed_when: false
+
+        - name: Assert the HolyArrs container is healthy
+          ansible.builtin.assert:
+            that: ((holyarrs_container_health_raw.stdout | from_json)[0].State.Health.Status | default('')) == 'healthy'
+            fail_msg: "The container's health is {{ (holyarrs_container_health_raw.stdout | from_json)[0].State.Health | default('not checked') }}"
+            success_msg: "The container is healthy"
+
+        # ------------------------------------------------------------------
+        # Traefik labels
+        # ------------------------------------------------------------------
+
+        # HolyArrs sends its own Content-Security-Policy, so the role adds none.
+        - name: Assert that the Traefik labels describe the configured hostname and path prefix
+          ansible.builtin.assert:
+            that:
+              - holyarrs_container.Config.Labels['traefik.enable'] == 'true'
+              - holyarrs_container.Config.Labels['traefik.http.routers.holyarrs.rule'] == 'Host(`' ~ holyarrs_verify_hostname ~ '`) && PathPrefix(`' ~ holyarrs_verify_path_prefix ~ '`)'
+              - "'traefik.http.middlewares.holyarrs-strip-prefix.stripprefix.prefixes' not in holyarrs_container.Config.Labels"
+              - "'traefik.http.middlewares.holyarrs-add-response-headers.headers.customresponseheaders.Content-Security-Policy' not in holyarrs_container.Config.Labels"
+              - holyarrs_container.Config.Labels['traefik.http.services.holyarrs.loadbalancer.server.port'] == holyarrs_verify_http_port | string
+            fail_msg: "The Traefik labels are not what templates/labels.j2 should have produced: {{ holyarrs_container.Config.Labels }}"
+            success_msg: "The Traefik labels route {{ holyarrs_verify_hostname }}{{ holyarrs_verify_path_prefix }} to port {{ holyarrs_verify_http_port }}"
+
+        # Defining the middleware is not enough: Traefik only applies the ones the
+        # router lists, so the router has to carry it too.
+        - name: Assert that the basic-auth middleware is defined and attached to the HolyArrs router
+          ansible.builtin.assert:
+            that:
+              - holyarrs_container.Config.Labels['traefik.http.middlewares.holyarrs-basic-auth.basicauth.users'] == holyarrs_verify_basic_auth_users
+              - "'holyarrs-basic-auth' in holyarrs_container.Config.Labels['traefik.http.routers.holyarrs.middlewares'].split(',')"
+            fail_msg: "The basic-auth middleware is missing or not attached to the router: {{ holyarrs_container.Config.Labels }}"
+            success_msg: "The basic-auth middleware is defined and attached to the HolyArrs router"
+
+        # ------------------------------------------------------------------
+        # What the process inside the container actually sees and does
+        # ------------------------------------------------------------------
+
+        # HolyArrs answers 404 outside its URL base, apart from the health
+        # endpoints, which it also serves at the root.
+        - name: Ask HolyArrs for its API outside the path prefix
+          ansible.builtin.uri:
+            url: "{{ holyarrs_verify_origin }}/api/v1/app/about"
+            method: GET
+            headers: "{{ holyarrs_verify_api_headers }}"
+            follow_redirects: none
+          register: holyarrs_outside_prefix
+          failed_when: false
+
+        - name: Assert HolyArrs serves itself only under the path prefix
+          ansible.builtin.assert:
+            that: holyarrs_outside_prefix.status == 404
+            fail_msg: "HolyArrs answered {{ holyarrs_outside_prefix.status }} for its API outside {{ holyarrs_verify_path_prefix }}"
+            success_msg: "HolyArrs serves its API under {{ holyarrs_verify_path_prefix }} only"
+
+        # HolyArrs refuses sign-ins and other changes sent to a host name it does
+        # not know. With a wrong password, the role's hostname gets as far as the
+        # password check (401), and any other name is refused before it (403).
+        - name: Try to sign in to HolyArrs at the role's hostname and at another one
+          ansible.builtin.uri:
+            url: "{{ holyarrs_verify_api_url }}/auth/login"
+            method: POST
+            body_format: json
+            body:
+              name: "{{ holyarrs_molecule_owner_name }}"
+              password: not-the-owner-password
+            headers:
+              Host: "{{ item }}"
+            follow_redirects: none
+          register: holyarrs_sign_in
+          failed_when: false
+          loop:
+            - "{{ holyarrs_verify_hostname }}"
+            - "{{ holyarrs_verify_unknown_hostname }}"
+
+        - name: Assert HolyArrs accepts sign-ins at the role's hostname only
+          ansible.builtin.assert:
+            that: holyarrs_sign_in.results | map(attribute='status') | list == [401, 403]
+            fail_msg: >-
+              HolyArrs answered {{ holyarrs_sign_in.results | map(attribute='status') | list }} for
+              {{ holyarrs_verify_hostname }} and {{ holyarrs_verify_unknown_hostname }}, expected [401, 403]
+            success_msg: "HolyArrs checks the password for {{ holyarrs_verify_hostname }} and refuses {{ holyarrs_verify_unknown_hostname }}"
+
+        # The published port reaches the container from the container network's
+        # gateway, a private address that the role's default list of trusted
+        # proxies covers when Traefik is enabled, as it is here. HolyArrs then
+        # takes the client's address from X-Forwarded-For, and reports the
+        # address it settled on.
+        - name: Ask HolyArrs which client address it sees behind a proxy
+          ansible.builtin.uri:
+            url: "{{ holyarrs_verify_api_url }}/auth/settings"
+            method: GET
+            headers: "{{ holyarrs_verify_api_headers | combine({'X-Forwarded-For': holyarrs_verify_forwarded_for}) }}"
+            follow_redirects: none
+          register: holyarrs_auth_settings
+
+        - name: Assert HolyArrs trusts the role's proxy addresses
+          ansible.builtin.assert:
+            that:
+              - holyarrs_auth_settings.json.trusted_proxies_fixed == holyarrs_verify_trusted_proxies
+              - holyarrs_auth_settings.json.seen_address == holyarrs_verify_forwarded_for
+            fail_msg: >-
+              HolyArrs trusts {{ holyarrs_auth_settings.json.trusted_proxies_fixed | default('nothing') }}
+              and sees the client as {{ holyarrs_auth_settings.json.seen_address | default('nothing') }}
+            success_msg: "HolyArrs trusts the role's proxy addresses and sees the client as {{ holyarrs_auth_settings.json.seen_address }}"
+
+        # HolyArrs logs the user it runs as and the address it listens on when it
+        # starts, stamped in its own timezone. The journal stamps the same lines
+        # in UTC, so the gap between the two stamps is the zone's offset.
+        - name: Read the HolyArrs start-up log from the systemd journal
+          ansible.builtin.command:
+            cmd: journalctl --no-pager --unit=holyarrs.service --utc --output=short-iso
+          register: holyarrs_journal
+          changed_when: false
+
+        - name: Find the lines in which HolyArrs reports its user and its address
+          ansible.builtin.set_fact:
+            holyarrs_running_as_line: "{{ holyarrs_journal.stdout_lines | select('search', ' holyarrs: running as ') | last | default('') }}"
+            holyarrs_listening_line: "{{ holyarrs_journal.stdout_lines | select('search', ': config /config, listening on ') | last | default('') }}"
+
+        - name: Assert that HolyArrs runs as the role's user, at the role's port and path prefix, in the role's timezone
+          ansible.builtin.assert:
+            that:
+              - ('running as ' ~ holyarrs_verify_uid ~ ':' ~ holyarrs_verify_gid ~ ',') in holyarrs_running_as_line
+              - holyarrs_listening_line.endswith(':' ~ holyarrs_verify_http_port ~ holyarrs_verify_path_prefix)
+              - >-
+                (((holyarrs_listening_line.split(']: ', 1)[1][:19] | to_datetime('%Y/%m/%d %H:%M:%S'))
+                - (holyarrs_listening_line[:19] | to_datetime('%Y-%m-%dT%H:%M:%S'))).total_seconds()
+                - holyarrs_verify_timezone_offset_seconds) | abs <= 60
+            fail_msg: >-
+              HolyArrs reported `{{ holyarrs_running_as_line }}` and `{{ holyarrs_listening_line }}`,
+              expected {{ holyarrs_verify_uid }}:{{ holyarrs_verify_gid }},
+              port {{ holyarrs_verify_http_port }} under {{ holyarrs_verify_path_prefix }}
+              and stamps {{ holyarrs_verify_timezone_offset_seconds }} seconds ahead of UTC
+            success_msg: >-
+              HolyArrs runs as {{ holyarrs_verify_uid }}:{{ holyarrs_verify_gid }}, listens at
+              {{ holyarrs_verify_http_port }}{{ holyarrs_verify_path_prefix }} and stamps its log in {{ holyarrs_verify_timezone }}
+
+        # The API could be answering out of memory. HolyArrs keeps its state in
+        # SQLite databases in the directory the role bind-mounts, so the main one
+        # has to be there, on the host side of the mount, owned by the role's user.
+        - name: Look up the HolyArrs database under the role's data path
+          ansible.builtin.stat:
+            path: "{{ holyarrs_verify_data_path }}/holyarrs.db"
+          register: holyarrs_database
+
+        - name: Assert the HolyArrs database lives under the role's data path
+          ansible.builtin.assert:
+            that:
+              - holyarrs_database.stat.exists
+              - holyarrs_database.stat.uid == holyarrs_verify_uid
+              - holyarrs_database.stat.gid == holyarrs_verify_gid
+            fail_msg: "{{ holyarrs_verify_data_path }}/holyarrs.db is {{ holyarrs_database.stat }}"
+            success_msg: "{{ holyarrs_verify_data_path }}/holyarrs.db exists and belongs to {{ holyarrs_verify_uid }}:{{ holyarrs_verify_gid }}"
+
+        - name: Verify nothing was quietly restarting while all of that was being checked
+          when: "holyarrs_restarts_check_enabled | bool"
+          block:
+            # `Restart=always` means the unit reads `active` while it is crash-looping,
+            # so `active` on its own says very little. The window has to be watched with
+            # everything already answering.
+            - name: Sample the restart counters
+              ansible.builtin.systemd_service:
+                name: "{{ item }}"
+              register: holyarrs_restarts_before
+              loop: "{{ holyarrs_verify_units }}"
+
+            # Comfortably longer than the unit's `RestartSec=30`, so a crash loop has to
+            # tick at least once inside the window.
+            - name: Watch the services for 45 seconds
+              ansible.builtin.pause:
+                seconds: 45
+
+            - name: Sample the restart counters again
+              ansible.builtin.systemd_service:
+                name: "{{ item }}"
+              register: holyarrs_restarts_after
+              loop: "{{ holyarrs_verify_units }}"
+
+            - name: Assert no service restarted while it was up
+              ansible.builtin.assert:
+                that:
+                  - holyarrs_restarts_after.results | map(attribute='status.NRestarts') | list == holyarrs_restarts_before.results | map(attribute='status.NRestarts') | list
+                  - holyarrs_restarts_after.results | map(attribute='status.ActiveState') | unique | list == ['active']
+                fail_msg: >-
+                  A service restarted while it was supposedly up, so `active` was hiding a crash loop.
+                  Before:
+                  {% for unit, restarts in holyarrs_verify_units | zip(holyarrs_restarts_before.results | map(attribute='status.NRestarts')) %}{{ restarts }} ({{ unit }}){% if not loop.last %}, {% endif %}{% endfor %},
+                  after:
+                  {% for unit, restarts in holyarrs_verify_units | zip(holyarrs_restarts_after.results | map(attribute='status.NRestarts')) %}{{ restarts }} ({{ unit }}){% if not loop.last %}, {% endif %}{% endfor %}
+                success_msg: >-
+                  None of the services restarted over 45 seconds of watching (restarts so far:
+                  {% for unit, restarts in holyarrs_verify_units | zip(holyarrs_restarts_after.results | map(attribute='status.NRestarts')) %}{{ restarts }} ({{ unit }}){% if not loop.last %}, {% endif %}{% endfor %})
+
+        - name: Show the HolyArrs verification summary
+          ansible.builtin.debug:
+            msg:
+              - "HolyArrs systemd: {% for unit, state in holyarrs_verify_units | zip(holyarrs_services.results | map(attribute='status.ActiveState')) %}{{ unit }} ({{ state }}){% if not loop.last %}, {% endif %}{% endfor %}"
+              - "HolyArrs version: {{ holyarrs_about.json.version }}"
+              - "HolyArrs health: {{ holyarrs_verify_health_url }} ({{ holyarrs_health.status }})"
+
+      rescue:
+        # Whatever went wrong, the reason is almost always in the systemd service log.
+        - name: Retrieve the HolyArrs systemd service log
+          ansible.builtin.command:
+            cmd: journalctl --no-pager --output=cat --unit=holyarrs.service
+          register: holyarrs_service_log
+          changed_when: false
+
+        - name: Show the HolyArrs systemd service log
+          ansible.builtin.debug:
+            var: holyarrs_service_log.stdout_lines
+
+        - name: Fail because verification did not pass
+          ansible.builtin.fail:
+            msg: "HolyArrs verification failed. The systemd service log is printed above."

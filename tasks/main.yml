@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+# SPDX-FileCopyrightText: 2025, 2026 spatterlight
+# SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+---
+- name: Perform HolyArrs installation tasks
+  when: holyarrs_enabled | bool
+  tags:
+    - setup-all
+    - setup-holyarrs
+    - install-all
+    - install-holyarrs
+  block:
+    - name: Validate HolyArrs configuration
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/validate_config.yml"
+    - name: Install HolyArrs
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/install.yml"
+
+- name: Perform HolyArrs uninstallation tasks
+  when: not holyarrs_enabled | bool
+  tags:
+    - setup-all
+    - setup-holyarrs
+  block:
+    - name: Uninstall HolyArrs
+      ansible.builtin.include_tasks: "{{ role_path }}/tasks/uninstall.yml"

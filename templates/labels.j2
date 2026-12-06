@@ -1,0 +1,66 @@
+{#
+SPDX-FileCopyrightText: 2023 Slavi Pantaleev
+SPDX-FileCopyrightText: 2025, 2026 spatterlight
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+#}
+
+{% if holyarrs_container_labels_traefik_enabled %}
+traefik.enable=true
+
+{% if holyarrs_container_labels_traefik_docker_network %}
+traefik.docker.network={{ holyarrs_container_labels_traefik_docker_network }}
+{% endif %}
+
+{% set middlewares = [] %}
+
+{% if holyarrs_container_labels_traefik_middleware_basic_auth_enabled %}
+{% set middlewares = middlewares + [holyarrs_identifier + '-basic-auth'] %}
+traefik.http.middlewares.{{ holyarrs_identifier }}-basic-auth.basicauth.users={{ holyarrs_container_labels_traefik_middleware_basic_auth_users }}
+{% endif %}
+
+{% if holyarrs_container_labels_traefik_path_prefix != '/' %}
+traefik.http.middlewares.{{ holyarrs_identifier }}-slashless-redirect.redirectregex.regex=^(https?://[^/]+{{ holyarrs_container_labels_traefik_path_prefix | regex_escape }})$
+traefik.http.middlewares.{{ holyarrs_identifier }}-slashless-redirect.redirectregex.replacement=${1}/
+{% set middlewares = middlewares + [holyarrs_identifier + '-slashless-redirect'] %}
+{% endif %}
+
+{#
+  Intentionally not adding a stripPrefix middleware.
+  HolyArrs serves itself under the prefix via HOLYARRS_URL_BASE (see `env.j2`).
+#}
+
+{% if holyarrs_container_labels_traefik_additional_request_headers.keys() | length > 0 %}
+{% for name, value in holyarrs_container_labels_traefik_additional_request_headers.items() %}
+traefik.http.middlewares.{{ holyarrs_identifier }}-add-request-headers.headers.customrequestheaders.{{ name }}={{ value }}
+{% endfor %}
+{% set middlewares = middlewares + [holyarrs_identifier + '-add-request-headers'] %}
+{% endif %}
+
+{% if holyarrs_container_labels_traefik_additional_response_headers.keys() | length > 0 %}
+{% for name, value in holyarrs_container_labels_traefik_additional_response_headers.items() %}
+traefik.http.middlewares.{{ holyarrs_identifier }}-add-response-headers.headers.customresponseheaders.{{ name }}={{ value }}
+{% endfor %}
+{% set middlewares = middlewares + [holyarrs_identifier + '-add-response-headers'] %}
+{% endif %}
+
+traefik.http.routers.{{ holyarrs_identifier }}.rule={{ holyarrs_container_labels_traefik_rule }}
+{% if holyarrs_container_labels_traefik_priority | int > 0 %}
+traefik.http.routers.{{ holyarrs_identifier }}.priority={{ holyarrs_container_labels_traefik_priority }}
+{% endif %}
+traefik.http.routers.{{ holyarrs_identifier }}.service={{ holyarrs_identifier }}
+{% if middlewares | length > 0 %}
+traefik.http.routers.{{ holyarrs_identifier }}.middlewares={{ middlewares | join(',') }}
+{% endif %}
+traefik.http.routers.{{ holyarrs_identifier }}.entrypoints={{ holyarrs_container_labels_traefik_entrypoints }}
+traefik.http.routers.{{ holyarrs_identifier }}.tls={{ holyarrs_container_labels_traefik_tls | to_json }}
+{% if holyarrs_container_labels_traefik_tls %}
+traefik.http.routers.{{ holyarrs_identifier }}.tls.certResolver={{ holyarrs_container_labels_traefik_tls_certResolver }}
+{% endif %}
+
+traefik.http.services.{{ holyarrs_identifier }}.loadbalancer.server.port={{ holyarrs_container_http_port }}
+{% endif %}
+
+{% for arg in holyarrs_container_labels_additional_labels %}
+{{ arg }}
+{% endfor %}
