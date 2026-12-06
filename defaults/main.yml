@@ -119,7 +119,8 @@ holyarrs_container_labels_additional_labels_auto: []
 holyarrs_container_labels_additional_labels_custom: []
 
 # Specify the size of the container's tmpfs volume
-holyarrs_container_tmpfs_tmp_size: 128m
+# Moving an app's backup keeps the uploaded backup and its unpacked database there.
+holyarrs_container_tmpfs_tmp_size: 4096m
 
 # A list of extra arguments to pass to the container (`docker create` command)
 holyarrs_container_extra_arguments: "{{ holyarrs_container_extra_arguments_auto + holyarrs_container_extra_arguments_custom }}"
@@ -227,15 +228,14 @@ holyarrs_container_cleanup_command: |
 # Specify the timezone
 holyarrs_environment_variables_tz: UTC
 
-# Specify a comma-separated list of trusted proxy addresses
+# Specify a list of trusted proxy addresses
 #
-# The default below trusts all private (RFC1918) address ranges,
-# which covers reverse proxies (e.g. Traefik) reaching HolyArrs over a local container network.
+# When Traefik is enabled, the default below trusts all private (RFC1918) address ranges,
+# which covers Traefik reaching HolyArrs over a local container network.
+# Otherwise it trusts none: a client reaching the published port through Docker's proxy comes from the
+# container network's gateway, a private address, and could then claim any address with `X-Forwarded-For`.
 # Loopback is left out, because HolyArrs refuses its plugins' API tokens from a trusted loopback address.
-holyarrs_environment_variables_holyarrs_trusted_proxies:
-  - 10.0.0.0/8
-  - 172.16.0.0/12
-  - 192.168.0.0/16
+holyarrs_environment_variables_holyarrs_trusted_proxies: "{{ ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'] if holyarrs_container_labels_traefik_enabled else [] }}"
 
 # Additional environment variables.
 holyarrs_environment_variables_additional_variables: ""

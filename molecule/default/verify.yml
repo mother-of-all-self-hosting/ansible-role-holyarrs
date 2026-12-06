@@ -32,6 +32,14 @@
     # believes when a trusted proxy forwards it.
     holyarrs_verify_forwarded_for: 203.0.113.7
 
+    # The proxies the role trusts by default with Traefik enabled, as it is in
+    # this scenario. This is a role default, but a Jinja-derived one, and a
+    # verify play cannot resolve it out of defaults/main.yml - so it is spelled out here.
+    holyarrs_verify_trusted_proxies:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+
     # The unusual values the scenario configures the role with. Written down
     # here rather than read back out of the inventory, so that a verify run
     # compares the running container against something stated, not against
@@ -311,8 +319,9 @@
 
         # The published port reaches the container from the container network's
         # gateway, a private address that the role's default list of trusted
-        # proxies covers. HolyArrs then takes the client's address from
-        # X-Forwarded-For, and reports the address it settled on.
+        # proxies covers when Traefik is enabled, as it is here. HolyArrs then
+        # takes the client's address from X-Forwarded-For, and reports the
+        # address it settled on.
         - name: Ask HolyArrs which client address it sees behind a proxy
           ansible.builtin.uri:
             url: "{{ holyarrs_verify_api_url }}/auth/settings"
@@ -324,7 +333,7 @@
         - name: Assert HolyArrs trusts the role's proxy addresses
           ansible.builtin.assert:
             that:
-              - holyarrs_auth_settings.json.trusted_proxies_fixed == holyarrs_defaults.holyarrs_environment_variables_holyarrs_trusted_proxies
+              - holyarrs_auth_settings.json.trusted_proxies_fixed == holyarrs_verify_trusted_proxies
               - holyarrs_auth_settings.json.seen_address == holyarrs_verify_forwarded_for
             fail_msg: >-
               HolyArrs trusts {{ holyarrs_auth_settings.json.trusted_proxies_fixed | default('nothing') }}
