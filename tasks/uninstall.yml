@@ -33,6 +33,11 @@
         - env
         - labels
 
+    - name: Ensure HolyArrs image source files path does not exist
+      ansible.builtin.file:
+        path: "{{ holyarrs_container_image_self_build_src_files_path }}"
+        state: absent
+
     - name: Ensure HolyArrs local data path does not exist if empty
       ansible.builtin.command:
         cmd: "rmdir {{ holyarrs_data_path }}"

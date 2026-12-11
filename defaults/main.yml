@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2023-2025 Slavi Pantaleev
 # SPDX-FileCopyrightText: 2024 Sergio Durigan Junior
 # SPDX-FileCopyrightText: 2025 MASH project contributors
-# SPDX-FileCopyrightText: 2025, 2026 spatterlight
 # SPDX-FileCopyrightText: 2025, 2026 Suguru Hirahara
+# SPDX-FileCopyrightText: 2025, 2026 spatterlight
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
@@ -37,6 +37,12 @@ holyarrs_container_image_tag: "{{ holyarrs_version }}"
 holyarrs_container_image_registry_prefix: "{{ holyarrs_container_image_registry_prefix_upstream }}"
 holyarrs_container_image_registry_prefix_upstream: "{{ holyarrs_container_image_registry_prefix_upstream_default }}"
 holyarrs_container_image_registry_prefix_upstream_default: docker.io/
+
+holyarrs_container_image_self_build: false
+holyarrs_container_image_self_build_name: "holyarrs/holyarrs:{{ holyarrs_container_image_self_build_repo_version }}"
+holyarrs_container_image_self_build_repo: "https://github.com/holyarrs/holyarrs.git"
+holyarrs_container_image_self_build_repo_version: "{{ holyarrs_version if holyarrs_version != 'latest' else 'main' }}"
+holyarrs_container_image_self_build_src_files_path: "{{ holyarrs_base_path }}/docker-src"
 
 # The base container network. It will be auto-created by this role if it doesn't exist already.
 holyarrs_container_network: "{{ holyarrs_identifier }}"
