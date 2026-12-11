@@ -50,7 +50,7 @@
     holyarrs_verify_path_prefix: /holyarrs-ui
     holyarrs_verify_basic_auth_users: "molecule:$apr1$molecule$71DtE3xj/6PCMkh0SmxZ61"
     holyarrs_verify_timezone: Asia/Tokyo
-    holyarrs_verify_timezone_offset_seconds: 32400
+    holyarrs_verify_timezone_offset_seconds: 32400  # UTC+9
     holyarrs_verify_http_port: 16262
 
     holyarrs_verify_units:
