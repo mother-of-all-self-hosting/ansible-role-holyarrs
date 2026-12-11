@@ -17,7 +17,7 @@ holyarrs_base_path: "/{{ holyarrs_identifier }}"
 holyarrs_data_path: "{{ holyarrs_base_path }}/data"
 
 # renovate: datasource=docker depName=holyarrs/holyarrs versioning=semver
-holyarrs_version: 1.3.22
+holyarrs_version: 1.3.32
 
 holyarrs_uid: ""
 holyarrs_gid: ""
