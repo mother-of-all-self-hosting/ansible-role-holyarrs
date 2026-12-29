@@ -105,6 +105,9 @@ provisioner:
         # templates/env.j2.
         holyarrs_environment_variables_tz: Asia/Tokyo
 
+        holyarrs_environment_variables_holyarrs_auth_initialusername: "{{ holyarrs_molecule_owner_name }}"
+        holyarrs_environment_variables_holyarrs_auth_initialpassword: "{{ holyarrs_molecule_owner_password }}"
+
         # A variable HolyArrs does not read, so that finding it in the
         # container's environment can only have come from the role's
         # additional environment variables. Then the owner and the API key above.
