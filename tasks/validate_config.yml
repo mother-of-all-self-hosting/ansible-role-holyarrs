@@ -23,6 +23,8 @@
   with_items:
     - holyarrs_uid
     - holyarrs_gid
+    - holyarrs_environment_variables_holyarrs_auth_initialusername
+    - holyarrs_environment_variables_holyarrs_auth_initialpassword
 
 - name: Run if Traefik is enabled
   when: holyarrs_container_labels_traefik_enabled | bool

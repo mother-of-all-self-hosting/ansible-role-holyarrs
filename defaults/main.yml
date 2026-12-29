@@ -215,6 +215,10 @@ holyarrs_container_cleanup_command: |
 # Specify the timezone
 holyarrs_environment_variables_tz: UTC
 
+holyarrs_environment_variables_holyarrs_auth_initialusername: ""
+
+holyarrs_environment_variables_holyarrs_auth_initialpassword: ""
+
 # Specify a list of trusted proxy addresses
 #
 # When Traefik is enabled, the default below trusts all private (RFC1918) address ranges,

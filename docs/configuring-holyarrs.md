@@ -10,7 +10,9 @@ SPDX-FileCopyrightText: 2022 Julian Foad
 SPDX-FileCopyrightText: 2022 Warren Bailey
 SPDX-FileCopyrightText: 2023 Antonis Christofides
 SPDX-FileCopyrightText: 2023 Felix Stupp
+SPDX-FileCopyrightText: 2023 Julian-Samuel Gebühr
 SPDX-FileCopyrightText: 2023 Pierre 'McFly' Marty
+SPDX-FileCopyrightText: 2024 Thomas Miceli
 SPDX-FileCopyrightText: 2024-2026 Suguru Hirahara
 SPDX-FileCopyrightText: 2026 spatterlight
 
@@ -60,6 +62,21 @@ After adjusting the hostname, make sure to adjust your DNS records to point the 
 >[!NOTE]
 > The `holyarrs_path_prefix` variable can be adjusted to host under a subpath (e.g. `holyarrs_path_prefix: /holyarrs`).
 
+
+### Set administrator's account details
+
+You also need to specify administrator's account details by adding the following configuration to your `vars.yml` file:
+
+```yaml
+holyarrs_environment_variables_holyarrs_auth_initialusername: ADMIN_USERNAME_HERE
+holyarrs_environment_variables_holyarrs_auth_initialpassword: ADMIN_PASSWORD_HERE
+```
+
+Generating a strong password (e.g. `pwgen -s 64 1`) is recommended for `holyarrs_environment_variables_holyarrs_auth_initialpassword`.
+
+>[!NOTE]
+> Subsequent changes to them will not affect the existing user.
+
 ### Mounting additional data directories (optional)
 
 To give HolyArrs access to your media library and downloads, add the following configuration to your `vars.yml` file (adapt to your needs):
@@ -73,17 +90,6 @@ holyarrs_container_additional_volumes_custom:
 
 Keep the media library and the download client's directory inside this one directory, so that HolyArrs can import downloads with hardlinks instead of copies. The service runs as `holyarrs_uid`/`holyarrs_gid`, which needs write access to it.
 
-### Create the first account promptly
-
-To use HolyArrs you need to create the owner account on the browser.
-
->[!IMPORTANT]
-> Since HolyArrs makes whoever opens it first its owner, it is recommended to create the account immediately after the installation. If the hostname is public and you cannot do that right away, you should consider to put the service behind HTTP Basic authentication by adding the following configuration to your `vars.yml` file:
->
-> ```yaml
-> holyarrs_container_labels_traefik_middleware_basic_auth_enabled: true
-> holyarrs_container_labels_traefik_middleware_basic_auth_users: YOUR_HTPASSWD_LINE_HERE
-> ```
 
 ### Extending the configuration
 
