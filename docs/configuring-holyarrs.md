@@ -62,7 +62,6 @@ After adjusting the hostname, make sure to adjust your DNS records to point the 
 >[!NOTE]
 > The `holyarrs_path_prefix` variable can be adjusted to host under a subpath (e.g. `holyarrs_path_prefix: /holyarrs`).
 
-
 ### Set administrator's account details
 
 You also need to specify administrator's account details by adding the following configuration to your `vars.yml` file:
@@ -89,7 +88,6 @@ holyarrs_container_additional_volumes_custom:
 ```
 
 Keep the media library and the download client's directory inside this one directory, so that HolyArrs can import downloads with hardlinks instead of copies. The service runs as `holyarrs_uid`/`holyarrs_gid`, which needs write access to it.
-
 
 ### Extending the configuration
 
