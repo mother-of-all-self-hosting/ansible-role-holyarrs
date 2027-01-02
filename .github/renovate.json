@@ -4,6 +4,6 @@
     "Version bumps of HolyArrs stay human-reviewed pull requests: HolyArrs upgrades the schema of its SQLite databases on every start, patch releases included, with no step back down, which a fresh-install Molecule run cannot see."
   ],
   "extends": [
-    "github>mother-of-all-self-hosting/renovate-config#v1.3.0"
+    "github>mother-of-all-self-hosting/renovate-config#v1.4.0"
   ]
 }
